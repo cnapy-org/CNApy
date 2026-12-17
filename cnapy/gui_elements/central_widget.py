@@ -22,6 +22,7 @@ from cnapy.gui_elements.model_info import ModelInfo
 from cnapy.gui_elements.scenario_tab import ScenarioTab
 from cnapy.gui_elements.reactions_list import ReactionList, ReactionListColumn, ReactionSearchLineEdit
 from cnapy.utils import SignalThrottler
+from cnapy.console_api import install_console_api
 
 class ModelTabIndex(IntEnum):
     Reactions = 0
@@ -186,6 +187,9 @@ class CentralWidget(QWidget):
 
         self.console.kernel_manager = kernel_manager
         self.console.kernel_client = self.kernel_client
+        # replaces the raw MainWindow reference 'cna' by the console API (attributes it does not define
+        # are forwarded to the MainWindow)
+        self.console_api = install_console_api(self.parent, self.kernel_shell, self.kernel_client)
 
         self.console.reactionClicked.connect(self.jump_to_reaction)
         self.console.metaboliteClicked.connect(self.jump_to_metabolite)
@@ -194,8 +198,6 @@ class CentralWidget(QWidget):
             self.console.set_default_style("linux")  # A more 'classic' dark theme :3
         else:
             self.console.set_default_style("lightbg")
-        self.console.kernel_manager = kernel_manager
-        self.console.kernel_client = self.kernel_client
 
         self.splitter = QSplitter()
         self.splitter2 = QSplitter()
@@ -206,6 +208,7 @@ class CentralWidget(QWidget):
         self.splitter2.setOrientation(Qt.Orientation.Vertical)
         self.splitter.addWidget(self.splitter2)
         self.splitter.addWidget(self.tabs)
+        self.tabs.setMinimumWidth(150)   # collapse threshold; overrides minimumSizeHint
         self.console.show()
 
         layout = QVBoxLayout()

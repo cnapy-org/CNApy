@@ -18,17 +18,17 @@ cobrak-based version:
   use ``ThermodynamicAnalysisTypes.OPTMDFPATHWAY`` instead.
 * Because the ``OptMDFAnalysis`` object is kept alive for as long as the
   dialog stays open (it is no longer auto-closed after a computation), the
-  user can now iteratively relax the reaction(s) currently limiting the MDF
-  and resolve -- one step at a time, or automatically down to a target MDF
-  -- watching how the optimum shifts as bottlenecks are removed. This
-  mirrors the iterative bottleneck-relaxation workflow demonstrated in
-  ``optmdfpathway.py``'s own ``__main__`` section (``OptMDFAnalysis.step()``
-  / ``.run()``).
+  user can iteratively relax selected reaction(s) currently limiting the
+  MDF and resolve, watching how the optimum shifts as bottlenecks are
+  removed.
+* The solver is the model's current solver (set via "Configure COBRApy");
+  it must support MILPs.
 """
 from enum import Enum
 from typing import Optional, Set
 
 import cobra
+from cobra.util.solver import interface_to_str
 from qtpy.QtCore import Qt, Slot
 from qtpy.QtWidgets import (
     QDialog,
@@ -51,14 +51,13 @@ from qtpy.QtWidgets import (
 
 from cnapy.appdata import AppData
 from cnapy.gui_elements.central_widget import CentralWidget
-# from cnapy.gui_elements.solver_buttons import get_solver_buttons
 
 from cnapy.optmdfpathway import OptMDFAnalysis, OptMDFResult
 
 
 class ThermodynamicAnalysisTypes(Enum):
     # OptMDFpathway now always also makes the current thermodynamic
-    # bottleneck (if any) available and lets the user relax it iteratively
+    # bottleneck (if any) available and lets the user relax it step by step
     # -- what used to be the separate BOTTLENECK_ANALYSIS type is simply
     # part of this workflow now (see the module docstring above).
     OPTMDFPATHWAY = 1
@@ -139,18 +138,15 @@ class ThermodynamicDialog(QDialog):
                     "ranges have to be given in relevant annotations.\n"
                     "After computing, the reaction(s) currently limiting the MDF (the "
                     "thermodynamic bottleneck, if any) are shown in the console below,\n"
-                    "and can be relaxed -- one step at a time, or automatically up to "
-                    "a target MDF -- to see how the optimum shifts as bottlenecks are "
-                    "removed."
+                    "and selected ones can be relaxed to see how the optimum shifts as "
+                    "bottlenecks are removed."
                 )
             case ThermodynamicAnalysisTypes.THERMODYNAMIC_FBA:
                 label = QLabel(
                     "Perform thermodynamic Flux Balance Analysis. Based on OptMDFpathway, you can perform an FBA at an OptMDF greater than the given value. "
                     "\nE.g., if the OptMDF is greater than 0 kJ/mol, you perform an FBA with enforced thermodynamic feasibility."
                     "\nFor this analysis, ΔG'° values and metabolite concentration "
-                    "ranges have to be given in relevant annotations.\n"
-                    "As with OptMDFpathway, any reaction(s) currently limiting the "
-                    "reached MDF can afterwards be relaxed iteratively as well."
+                    "ranges have to be given in relevant annotations."
                 )
         self.layout.addWidget(label)
 
@@ -217,16 +213,9 @@ class ThermodynamicDialog(QDialog):
         self.layout.addWidget(ratio_group)
         self._add_ratio_row()
 
-        if analysis_type == ThermodynamicAnalysisTypes.OPTMDFPATHWAY:
-            target_mdf_text = QLabel(
-                "Target MDF for the optional iterative bottleneck relaxation [in kJ/mol]:"
-            )
-            self.layout.addWidget(target_mdf_text)
-            target_mdf_layout = QHBoxLayout()
-            self.target_mdf = QLineEdit()
-            self.target_mdf.setText("0.0")
-            target_mdf_layout.addWidget(self.target_mdf)
-            self.layout.addItem(target_mdf_layout)
+        self.solver_label = QLabel()
+        self.layout.addWidget(self.solver_label)
+        self._update_solver_label()
 
         # Current MDF is shown persistently while the dialog remains open.
         self.current_mdf_label = QLabel("Current MDF: — kJ/mol")
@@ -280,12 +269,8 @@ class ThermodynamicDialog(QDialog):
         if analysis_type == ThermodynamicAnalysisTypes.OPTMDFPATHWAY:
             self.button_relax_once = QPushButton("Relax selected reaction(s) and resolve")
             self.button_relax_once.setEnabled(False)
-            self.button_relax_to_target = QPushButton("Iterate to target MDF")
-            self.button_relax_to_target.setEnabled(False)
             l3.addWidget(self.button_relax_once)
-            l3.addWidget(self.button_relax_to_target)
             self.button_relax_once.clicked.connect(self.relax_bottleneck_once)
-            self.button_relax_to_target.clicked.connect(self.relax_to_target_mdf)
         self.cancel = QPushButton("Close")
         l3.addWidget(self.cancel)
         self.layout.addItem(l3)
@@ -461,7 +446,29 @@ class ThermodynamicDialog(QDialog):
         )
         has_selection = bool(self._selected_bottleneck_reactions())
         self.button_relax_once.setEnabled(has_bottleneck and has_selection)
-        self.button_relax_to_target.setEnabled(has_bottleneck and has_selection)
+
+    def _update_solver_label(self) -> None:
+        solver = interface_to_str(self.appdata.project.cobra_py_model.problem)
+        self.solver_label.setText(
+            f"Solver: {solver} (change via 'Configure COBRApy'; must support MILPs)"
+        )
+
+    def _show_setup_error(self, model: cobra.Model, error: Exception) -> None:
+        # Some exceptions carry very long texts (e.g. optlang's GLPK interface appends the
+        # whole problem file when GLPK cannot read back a model copy), so the message box
+        # only shows the first line and puts the full text into the collapsible details.
+        full_text = str(error) or type(error).__name__
+        first_line = full_text.strip().splitlines()[0] if full_text.strip() else full_text
+        if len(first_line) > 300:
+            first_line = first_line[:300] + "..."
+        text = f"Could not set up the thermodynamic analysis:\n{first_line}"
+        if interface_to_str(model.problem) == "glpk" and "GLPK" in full_text:
+            text += ("\n\nGLPK could not copy the model. Select another solver (e.g. 'highs') "
+                     "in Config > Configure COBRApy and try again.")
+        msg_box = QMessageBox(QMessageBox.Icon.Warning, "Setup error", text, parent=self)
+        if full_text != first_line:
+            msg_box.setDetailedText(full_text)
+        msg_box.exec()
 
     def _status_message(self, status: str):
         return self._STATUS_MESSAGES.get(
@@ -487,20 +494,6 @@ class ThermodynamicDialog(QDialog):
                 direction = "="
             scenario_constraints.append((stoichiometry, direction, float(rhs)))
         return scenario_constraints
-
-    # def _apply_selected_solver(self, model: cobra.Model) -> None:
-    #     solver_name = self.solver_buttons["group"].checkedButton().property("cobrak_name")
-    #     if not solver_name:
-    #         return
-    #     try:
-    #         model.solver = solver_name.lower()
-    #     except Exception:
-    #         QMessageBox.warning(
-    #             self,
-    #             "Solver unavailable",
-    #             f"Could not switch to solver '{solver_name}'; using the model's "
-    #             "current default solver instead.",
-    #         )
 
     # ------------------------------------------------------------------
     # computing / displaying a result
@@ -535,6 +528,7 @@ class ThermodynamicDialog(QDialog):
     @Slot()
     def compute(self):
         self.setCursor(Qt.BusyCursor)
+        self._update_solver_label()
 
         self.analysis = None
         self.current_result = None
@@ -556,8 +550,6 @@ class ThermodynamicDialog(QDialog):
         # spill into the original model.
         with self.appdata.project.cobra_py_model as model:
             self.appdata.project.load_scenario_into_model(model)
-
-            # self._apply_selected_solver(model)
 
             try:
                 min_default_conc = float(self.min_default_conc.text())
@@ -590,13 +582,6 @@ class ThermodynamicDialog(QDialog):
                 B_bounds = (min_mdf, 1e4)
             else:
                 B_bounds = (-1e4, 1e4)
-
-            try:
-                concentration_ratios = self._get_concentration_ratios()
-            except ValueError as exc:
-                QMessageBox.warning(self, "Invalid concentration ratio", str(exc))
-                self.setCursor(Qt.ArrowCursor)
-                return
 
             if not any(rxn.annotation.get("dG0") is not None for rxn in model.reactions):
                 QMessageBox.warning(
@@ -638,11 +623,7 @@ class ThermodynamicDialog(QDialog):
                     verbose=True,
                 )
             except Exception as e:
-                QMessageBox.warning(
-                    self,
-                    "Setup error",
-                    f"Could not set up the thermodynamic analysis:\n{e}",
-                )
+                self._show_setup_error(model, e)
                 self.analysis = None
                 self.setCursor(Qt.ArrowCursor)
                 self._update_iteration_buttons()
@@ -709,56 +690,6 @@ class ThermodynamicDialog(QDialog):
 
         self.process_solution(result)
 
-    @Slot()
-    def relax_to_target_mdf(self):
-        if self.analysis is None or self.current_result is None:
-            return
-        try:
-            target_mdf = float(self.target_mdf.text())
-        except ValueError:
-            QMessageBox.warning(
-                self,
-                "Invalid target MDF",
-                "The given target MDF could not be converted into a valid number "
-                "(such as, e.g., 0.0).",
-            )
-            return
-
-        self.setCursor(Qt.BusyCursor)
-        result = self.current_result
-        max_iterations = 50  # safety cap against pathological relax loops
-        n = 0
-        while n < max_iterations:
-            bottleneck = result.bottleneck_reactions
-            if not bottleneck or (result.mdf is not None and result.mdf >= target_mdf):
-                break
-            selected = self._selected_bottleneck_reactions()
-            if not selected:
-                QMessageBox.information(
-                    self,
-                    "Select bottleneck reaction(s)",
-                    "Iteration to the target stopped because no reaction is selected. "
-                    "Choose one or more reactions in the bottleneck list and run "
-                    "the operation again.",
-                )
-                break
-            self.analysis.relax(selected)
-            self._relaxed_so_far.update(selected)
-            result = self._solve()
-            if result.status != "optimal":
-                break
-            result.driving_force_duals = self.analysis.shadow_prices()
-            result.bottleneck_reactions = self.analysis.find_bottleneck()
-            self._set_bottleneck_reaction_choices(result.bottleneck_reactions, result.driving_force_duals)
-            n += 1
-            # Do not silently carry the previous selection into a newly found
-            # bottleneck; the user should explicitly choose the next relaxation.
-            if result.bottleneck_reactions and result.mdf is not None and result.mdf < target_mdf:
-                break
-        self.current_result = result
-
-        self.process_solution(result)
-
     # ------------------------------------------------------------------
     # writing a result into the CNApy project / console
     # ------------------------------------------------------------------
@@ -796,8 +727,8 @@ class ThermodynamicDialog(QDialog):
                 for rid in result.bottleneck_reactions:
                     lines.append(f"* {rid}")
                 lines.append(
-                    "Use 'Relax bottleneck and resolve' or 'Iterate to target MDF' "
-                    "to relax them and see how the MDF improves."
+                    "Select reactions in the dialog and use 'Relax selected reaction(s) "
+                    "and resolve' to see how the MDF improves."
                 )
             else:
                 lines.append(

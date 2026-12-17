@@ -12,7 +12,7 @@ dependencies:
   - pydantic
   - matplotlib-base>=3.6
   - pip=23
-  - python>=3.10,<3.14
+  - python=3.10
   - qtpy>=2.4
   - pyqt=6.8
   - pyqtwebengine=6.8
@@ -24,9 +24,13 @@ dependencies:
   - efmtool_link>=0.0.8
   - optlang_enumerator>=0.0.15
   - straindesign>=1.18
-  - nest-asyncio
+  - highspy>=1.14.0
+  - osqp>=1.1.3
+  - jpype1=1.5.0
   - gurobi
   - cplex
   - numpy
   - scipy
   - openpyxl
+  - pip:
+    - nest-asyncio2>=1.7.0

@@ -962,9 +962,7 @@ class ReactionList(QWidget):
         """Same substring/annotation matching rules as the previous
         single-query search: case-insensitive, '*' as a glob wildcard,
         matches id/name and (optionally) annotations; strings under 2
-        characters match everything (pre-existing behavior, kept as-is
-        here -- see chat history for why this is a known, accepted
-        edge case rather than a bug)."""
+        characters match everything (a known, accepted edge case)."""
         if len(text) < 2:
             return set(self.appdata.project.cobra_py_model.reactions.list_attr("id"))
         regex = re.compile(".*".join(map(re.escape, text.split("*"))), re.IGNORECASE)
@@ -1449,25 +1447,6 @@ class ReactionMask(QWidget):
         self.annotation_widget = AnnotationWidget(self)
         layout.addItem(self.annotation_widget)
 
-        # l = QVBoxLayout()
-        # label = QLabel("Metabolites involved in this reaction:")
-        # l.addWidget(label)
-        # l2 = QHBoxLayout()
-        # self.metabolites = QTableWidget()
-        # self.metabolites.setColumnCount(2)
-        # self.metabolites.setHorizontalHeaderLabels(["Id", "Name"])
-        # self.metabolites.setWordWrap(False)
-        # self.metabolites.verticalHeader().setVisible(False)
-        # self.metabolites.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        # self.metabolites.verticalHeader().setMinimumSectionSize(self.metabolites.fontMetrics().lineSpacing())
-        # self.metabolites.verticalHeader().setDefaultSectionSize(self.metabolites.fontMetrics().lineSpacing())
-        # self.metabolites.setSortingEnabled(True)
-        # l2.addWidget(self.metabolites)
-        # l.addItem(l2)
-        # self.metabolites.itemDoubleClicked.connect(
-        #     self.emit_jump_to_metabolite)
-        # layout.addItem(l)
-
         self.jump_list = JumpList(self)
         layout.addWidget(self.jump_list)
 
@@ -1776,29 +1755,8 @@ class ReactionMask(QWidget):
                 if self.id.text() in mmap["boxes"]:
                     self.jump_list.add(name)
 
-        # self.metabolites.setSortingEnabled(False)
-        # self.metabolites.setRowCount(0)
-        # if self.parent.appdata.project.cobra_py_model.reactions.has_id(self.id.text()):
-        #     reaction = self.parent.appdata.project.cobra_py_model.reactions.get_by_id(
-        #         self.id.text())
-        #     for row, m in enumerate(reaction.metabolites):
-        #         self.metabolites.insertRow(row)
-        #         id_item = QTableWidgetItem(m.id)
-        #         name_item = QTableWidgetItem(m.name)
-        #         id_item.setData(Qt.ItemDataRole.UserRole, m)
-        #         text = "Id: " + m.id + "\nName: " + m.name
-        #         id_item.setToolTip(text)
-        #         name_item.setToolTip(text)
-        #         self.metabolites.setItem(row, 0, id_item)
-        #         self.metabolites.setItem(row, 1, name_item)
-        # self.metabolites.setSortingEnabled(True)
-
     def emit_jump_to_map(self, name):
         self.jumpToMap.emit(name, self.id.text())
-
-    def emit_jump_to_metabolite(self, metabolite):
-        item = self.metabolites.item(metabolite.row(), 0)
-        self.jumpToMetabolite.emit(str(item.data(Qt.ItemDataRole.UserRole)))
 
     @Slot()
     def update_reaction_string(self):

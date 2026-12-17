@@ -257,22 +257,24 @@ def test_replace_ids_rejects_unknown_items(fake_main_window, mainwindow_cls):
 
 
 # ---------------------------------------------------------------------------
-# Optional, heavier end-to-end variant against a real MainWindow instance.
-# Skipped by default: constructing MainWindow pulls in the full gui_elements
-# package (menus, MapView, EscherMapView/QWebEngineView, the embedded
-# Jupyter console, StrainDesign dialogs, ...) and its constructor signature
-# isn't reproduced here. Un-skip and fill in the constructor call once you
-# know what MainWindow.__init__ needs in your checked-out version (it takes
-# at least an AppData; check the current signature in main_window.py).
+# End-to-end variant against a real MainWindow instance (incl. menus, maps,
+# QtWebEngine and the embedded Jupyter console), constructed the same way as
+# in cnapy.application.Application.
 # ---------------------------------------------------------------------------
 
-@pytest.mark.skip(reason="requires the full MainWindow constructor call to be filled in")
 def test_fba_via_real_main_window(qapp, appdata):
     from cnapy.gui_elements.main_window import MainWindow
 
-    window = MainWindow(appdata)  # <- adjust to the real constructor signature
-    window.fba()
-    reference = appdata.project.cobra_py_model.copy().optimize()
-    for rxn_id, flux in reference.fluxes.items():
-        lo, hi = appdata.project.comp_values[rxn_id]
-        assert lo == hi == pytest.approx(flux, abs=1e-6)
+    window = MainWindow(appdata, None, None)
+    appdata.window = window
+    try:
+        window.fba()
+        reference = appdata.project.cobra_py_model.copy().optimize()
+        assert appdata.project.solution.status == "optimal"
+        for rxn_id, flux in reference.fluxes.items():
+            lo, hi = appdata.project.comp_values[rxn_id]
+            assert lo == hi == pytest.approx(flux, abs=1e-6)
+    finally:
+        window.centralWidget().shutdown_kernel()
+        window.release_web_engine()
+        window.deleteLater()

@@ -341,6 +341,8 @@ class FluxFeasibilityDialog(QDialog):
             # Check for substrings of Gurobi and CPLEX community edition errors
             if has_community_error_substring(exstr):
                 except_likely_community_model_error()
+            else:
+                raise
         finally:
             QApplication.restoreOverrideCursor()
 

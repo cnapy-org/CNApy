@@ -228,13 +228,42 @@ class InOutFluxConsolePlot(QObject):
         # or without partially typed text) is still sitting at the end of
         # the document while this runs, and appending after it would insert
         # the new output below that prompt instead of above it.
+        #
+        # Preferably insert at qtconsole's own "before prompt" position, i.e.
+        # exactly where console._append_plain_text(..., before_prompt=True)
+        # (FBA messages, kernel stream output, ...) inserts its text. That
+        # position lies at the end of the last output line, *before* the
+        # newline that starts the prompt block -- inserting the plot at the
+        # start of the prompt block instead would leave it below that
+        # position, so later messages would appear above the plot. After the
+        # insertion, the before-prompt cursor is moved below the plot (see
+        # further down), so later messages appear between plot and prompt.
         console_widget = self.central_widget.console
         prompt_pos = getattr(console_widget, "_prompt_pos", None)
+        before_prompt_cursor = getattr(
+            console_widget, "_append_before_prompt_cursor", None
+        )
+        # While the console itself is executing a command (and not reading
+        # input), qtconsole appends output at the end of the document rather
+        # than before the (old) prompt; do the same here.
+        console_executing = getattr(console_widget, "_executing", False) and not getattr(
+            console_widget, "_reading", False
+        )
         insert_before_prompt = (
-            prompt_pos is not None and 0 <= prompt_pos <= document.characterCount()
+            not console_executing
+            and prompt_pos is not None
+            and 0 <= prompt_pos <= document.characterCount()
+        )
+        use_before_prompt_cursor = (
+            insert_before_prompt
+            and before_prompt_cursor is not None
+            and 0 <= before_prompt_cursor.position() <= prompt_pos
         )
 
-        if insert_before_prompt:
+        if use_before_prompt_cursor:
+            cursor = QTextCursor(document)
+            cursor.setPosition(before_prompt_cursor.position())
+        elif insert_before_prompt:
             cursor = QTextCursor(document)
             cursor.setPosition(prompt_pos)
             cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
@@ -421,6 +450,20 @@ class InOutFluxConsolePlot(QObject):
                 legend_cursor.insertBlock(line_format)
 
         legend_cursor.insertBlock(line_format)
+
+        if insert_before_prompt and before_prompt_cursor is not None:
+            # Make sure there is an empty block directly below the table and
+            # above the prompt, and point qtconsole's before-prompt cursor
+            # there, so that any further console output is placed below the
+            # plot while the input line stays at the very bottom.
+            after_table = table.lastCursorPosition()
+            after_table.movePosition(QTextCursor.MoveOperation.NextBlock)
+            if after_table.block().length() > 1:
+                # The block following the table is not empty (e.g. it is the
+                # prompt line itself): split off an empty block before it.
+                after_table.insertBlock()
+                after_table.movePosition(QTextCursor.MoveOperation.PreviousBlock)
+            before_prompt_cursor.setPosition(after_table.position())
         cursor.endEditBlock()
 
         if not insert_before_prompt:

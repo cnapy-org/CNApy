@@ -15,7 +15,10 @@ Two layers of coverage for `MainWindow.fba()` / `MainWindow.fva()`
   `.solver_status_display`). This exercises the actual shipped scenario
   handling / comp_values population / infinite-bound conversion without
   constructing the full MainWindow (menus, map view, embedded console,
-  QWebEngineView, ...).
+  QWebEngineView, ...). The file ends with one end-to-end test,
+  `test_fba_via_real_main_window`, that constructs a real `MainWindow`
+  (as `cnapy.application.Application` does) and runs FBA through it; it
+  takes ~20 s because it starts the embedded Jupyter console.
 
 Further functional tests, all without a full MainWindow:
 
@@ -42,11 +45,16 @@ installed — `cobra`, `gurobipy`, `optlang_enumerator`, `efmtool_link`,
 `straindesign`, `highspy`, `qtpy` + a Qt binding, etc. — plus `pytest` and
 `pytest-qt`:
 
+Run from the repository root:
+
 ```bash
-pip install -e /path/to/CNApy   # cnapy itself, editable
+pip install -e .                # cnapy itself, editable
 pip install pytest pytest-qt
-QT_QPA_PLATFORM=offscreen pytest tests/ -v
+QT_QPA_PLATFORM=offscreen pytest cnapy/tests -v
 ```
+
+CI (`.github/workflows/ci-test.yml`) runs the same command on Linux,
+Windows and macOS.
 
 ## A design detail worth knowing
 
@@ -56,17 +64,12 @@ it matches how CNApy itself loads a project's model. The stoichiometry hash
 used for the results caches (`cnapy.cobra_cnapy.stoichiometry_hash`) is
 recomputed on every access, so no hash setup is needed at load time.
 
-## Extending
+## Fixture model
 
-- `test_mainwindow_slots.py` ends with a skipped
-  `test_fba_via_real_main_window` sketch for a full end-to-end test against
-  an actual constructed `MainWindow` — un-skip and fill in the constructor
-  call if you want that heavier layer too; I didn't have `MainWindow.__init__`
-  in front of me to get the signature right.
-- The bundled fixture (`tests/data/ECC2_model.sbml`) is the SBML model from
-  `cnapy-org/CNApy-projects`' ECC2 release asset (500 reactions, 487
-  metabolites) — a genome-scale-ish model, good for catching real numerical
-  issues that a toy 3-reaction model would miss.
+The bundled fixture (`cnapy/tests/data/ECC2_model.sbml.gz`) is the SBML
+model from `cnapy-org/CNApy-projects`' ECC2 release asset (500 reactions,
+487 metabolites) — a genome-scale-ish model, good for catching real
+numerical issues that a toy 3-reaction model would miss.
 
 ## Cached FVA reference data
 
@@ -74,20 +77,23 @@ recomputed on every access, so no hash setup is needed at load time.
 `test_fva_with_growth_constraint_matches_cobrapy` check
 `multi_threaded_HiGHS_FVA` against cobrapy's own `flux_variability_analysis`
 as ground truth. Since the ECC2 fixture model never changes, that reference
-is precomputed once and cached in `tests/data/ecc2_fva_reference.json`
+is precomputed once and cached in `cnapy/tests/data/ecc2_fva_reference.json`
 (~1–2s of cobrapy FVA, twice, saved on every test run) rather than
 recomputed by the tests themselves.
 
-- `tests/generate_fva_reference_data.py` is the (manually run, not part of
-  `pytest`) script that produced it.
-- The cached JSON embeds a sha256 of `ECC2_model.sbml`. The `fva_reference`
+- `cnapy/tests/generate_fva_reference_data.py` is the (manually run, not
+  part of `pytest`) script that produced it.
+- The cached JSON embeds a sha256 of the file `ECC2_model.sbml.gz` as
+  stored (i.e. of the compressed bytes, unlike the flux-space reference
+  below; re-gzipping an unchanged model therefore also requires
+  regenerating this cache). The `fva_reference`
   fixture in `conftest.py` checks that hash on every test run and fails
   loudly — rather than silently comparing against a stale reference — if
   the fixture model has changed without regenerating the cache.
 - If you ever swap in a different/updated fixture model, regenerate with:
 
   ```bash
-  python tests/generate_fva_reference_data.py
+  python cnapy/tests/generate_fva_reference_data.py
   ```
 
 ## Flux/yield space plotting (HiGHS path)
@@ -143,11 +149,11 @@ canvas), so the Qt tests' backend is untouched.
 
 straindesign takes ~1 min for all cases (20 s for one 2-yield 3D case, with
 ~1 GB peak memory at higher resolution), so its results are precomputed into
-`tests/data/ecc2_flux_space_reference.json`, the same way as the FVA
+`cnapy/tests/data/ecc2_flux_space_reference.json`, the same way as the FVA
 reference. The JSON also holds the case definitions (axes, constraints,
 points) -- add or change a case in the generator only.
 
-- `tests/generate_flux_space_reference_data.py` (manually run, not part of
+- `cnapy/tests/generate_flux_space_reference_data.py` (manually run, not part of
   `pytest`) produces it: `python cnapy/tests/generate_flux_space_reference_data.py [--solver ...]`
 - It stores a sha256 of the *decompressed* `ECC2_model.sbml.gz` (gzip
   headers carry a timestamp, so re-gzipping an unchanged model doesn't

@@ -1553,4 +1553,4 @@ class Model(interface.Model):
             self._objective_value = float(info.objective_function_value)
         return self._objective_value
 
-__all__ = ["Variable", "Constraint", "Objective", "Configuration", "Model", "_get_quadratic_terms"]
+__all__ = ["Variable", "Constraint", "Objective", "Configuration", "Model"]

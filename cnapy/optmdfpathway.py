@@ -130,8 +130,6 @@ from typing import (
     Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple,
     TYPE_CHECKING, Union,
 )
-import time
-
 import cobra
 from optlang.symbolics import Zero
 from cnapy.core import multi_threaded_HiGHS_FVA
@@ -928,10 +926,9 @@ class OptMDFAnalysis:
         B_bounds : (float, float)
             Lower/upper bound for the MDF variable itself.
         use_fva_preprocessing : optional bool
-            None (default): try FVA, fall back to static bounds if
-            core.py's dependencies aren't importable. True: require it.
-            False: always use static bounds. Ignored if precomputed_fva is
-            given. See optMDFpathway.
+            None (default) or True: tighten the flux bounds by FVA
+            (core.multi_threaded_HiGHS_FVA). False: use the model's static
+            flux bounds. Ignored if precomputed_fva is given.
         precomputed_fva : optional dict {reaction_id: (min_flux, max_flux)}
             Reuse an FVA result the caller already has (e.g. from a GUI's
             own FVA computation/cache) instead of running FVA here. Expected
@@ -954,7 +951,6 @@ class OptMDFAnalysis:
             Print setup information now, and progress information from
             solve()/find_bottleneck()/relax() later.
         """
-        start_time = time.monotonic()
         m = model.copy()
         solver = m.solver
         if verbose:
@@ -1242,8 +1238,7 @@ class OptMDFAnalysis:
         solver.objective = Objective(Zero, direction="max")
         solver.update()
         solver.objective.set_linear_coefficients({B: 1.0})
-        print(time.monotonic() - start_time)
-        
+
         if verbose:
             n_groups_used = len({subset_ratio.get(rid, (rid, 1.0))[0] for rid in stoich})
             subset_note = (f", sharing {n_groups_used} group(s)' binaries via "
@@ -1347,9 +1342,7 @@ class OptMDFAnalysis:
         OptMDFResult, exactly as optMDFpathway does. Appended to
         self.history.
         """
-        start_time = time.monotonic()
         status = self.solver.optimize()
-        print(time.monotonic() - start_time)
         result = self._extract_result(status)
         if status != "optimal":
             if self.verbose:
@@ -1471,17 +1464,11 @@ class OptMDFAnalysis:
                           f"from the original {result.mdf:.6g} (likely "
                           "solution degeneracy); duals are still valid for "
                           "the LP that was actually solved.")
-                duals_sum = 0
                 for rid in self.stoich:
                     direction = "fwd" if result.fluxes[rid] >= 0 else "rev"
                     con = self.df_constraints.get(rid, {}).get(direction)
                     if con is not None:
                         duals[rid] = con.dual
-                        ad = abs(con.dual)
-                        if ad > 1e-6:
-                            print(rid, con.dual)
-                            duals_sum += ad
-                print("duals_sum", duals_sum)
             elif self.verbose:
                 print(f"Shadow-price LP resolve finished with status "
                       f"{lp_status!r} (expected 'optimal'); skipping shadow prices.")
@@ -1526,11 +1513,9 @@ class OptMDFAnalysis:
                     print(f"Bottleneck-search LP resolve finished with status "
                           f"{lp_status!r} (expected 'optimal'); skipping.")
                 return []
-            start_time = time.monotonic()
             bottleneck = _find_minimal_bottleneck(
                 self.solver, self.df_constraints, result.fluxes,
                 driving_forces, result.mdf, tol=self.bottleneck_tol)
-            print(time.monotonic() - start_time)
         if self.verbose:
             print(f"Bottleneck: {bottleneck}" if bottleneck else
                   "No thermodynamic bottleneck (mdf isn't limited by any "
@@ -1846,7 +1831,7 @@ if __name__ == "__main__":
     # (it needs a concentration gradient to become favourable) -- a good
     # minimal test that the MILP actually engages the concentration
     # variables rather than just doing plain FBA.
-    from optlang import highs_interface
+    from cnapy import optlang_highs_interface as highs_interface
     cobra.Configuration.solver = highs_interface
     toy = cobra.Model("toy_pathway")
 
@@ -1885,9 +1870,8 @@ if __name__ == "__main__":
         Cmin=1e-6,
         Cmax=1e-2,
         scenarios=[scenario, yield_constraint],
-        # use_fva_preprocessing defaults to "try it, fall back quietly if
-        # core.py's dependencies (cnapy/highspy/...) aren't importable" --
-        # explicitly set True/False to require it / always skip it.
+        # use_fva_preprocessing defaults to FVA-tightened flux bounds;
+        # set it to False to use the static model bounds instead.
         verbose=True,
     )
 

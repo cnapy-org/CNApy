@@ -345,7 +345,7 @@ def make_scenario_feasible(cobra_model: cobra.Model, scen_values: Scenario, use_
         if use_QP:
             try:
                 qp_model.objective = interface.Objective(Add(*qp_terms), direction='min')
-                print(qp_model.objective)
+                # print(qp_model.objective)
             except ValueError: # solver does not support QP
                 raise QPnotSupportedException
             try:
