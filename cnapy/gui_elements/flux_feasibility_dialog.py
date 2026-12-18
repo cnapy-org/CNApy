@@ -1,13 +1,14 @@
 from math import copysign
 from qtpy.QtCore import Qt, Slot, QSignalBlocker, QStringListModel, QSize
 from qtpy.QtWidgets import (QDialog, QGroupBox, QHBoxLayout, QTableWidget, QCheckBox, QMainWindow,
-                            QLabel, QLineEdit, QMessageBox, QPushButton, QAbstractItemView, QAction,
+                            QLabel, QLineEdit, QMessageBox, QPushButton, QAbstractItemView,
                             QRadioButton, QVBoxLayout, QTableWidgetItem, QButtonGroup, QWidget,
-                            QStyledItemDelegate, QTableWidgetSelectionRange, QCompleter)
-from qtpy.QtGui import QGuiApplication, QDoubleValidator
+                            QStyledItemDelegate, QTableWidgetSelectionRange, QCompleter, QApplication)
+from qtpy.QtGui import QAction, QGuiApplication, QDoubleValidator
 
 from cnapy.utils import QComplReceivLineEdit
 from cnapy.core import make_scenario_feasible, QPnotSupportedException, element_exchange_balance
+from cnapy.core_gui import get_last_exception_string, has_community_error_substring, except_likely_community_model_error
 from cnapy.gui_elements.central_widget import ModelTabIndex
 from cnapy.appdata import Scenario
 import cobra
@@ -98,8 +99,8 @@ class FluxFeasibilityDialog(QDialog):
         self.bm_constituents.setHorizontalHeaderLabels(["   ", "Component", "Formula", "Coefficient", "Adjustment", "Change [%]"])
         self.bm_constituents.setSortingEnabled(True)
         self.bm_constituents.verticalHeader().setVisible(False)
-        self.bm_constituents.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.bm_constituents.setSelectionMode(QAbstractItemView.ContiguousSelection)
+        self.bm_constituents.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.bm_constituents.setSelectionMode(QAbstractItemView.SelectionMode.ContiguousSelection)
         self.bm_constituents.resizeColumnsToContents()
         coefficient_delegate = CoefficientDelegate()
         self.bm_constituents.setItemDelegateForColumn(3, coefficient_delegate)
@@ -201,6 +202,13 @@ class FluxFeasibilityDialog(QDialog):
             self.bm_constituents.setItem(i, 4, None)
             self.bm_constituents.setItem(i, 5, None)
 
+        # if the last scenario change comes from the previous computation undo it
+        # (before the checks below so that these are based on the restored scenario)
+        if self.last_scenario_change_from_previous_computation():
+            if self.bm_mod_reac_id in self.appdata.project.scen_values.reactions:
+                    self.main_window.centralWidget().tabs.widget(ModelTabIndex.Scenario).recreate_scenario_items_needed = True
+            self.main_window.undo_scenario_edit()
+
         if self.flux_group.isChecked():
             if self.abs_flux_weights_button.isChecked():
                 abs_flux_weights = True
@@ -218,13 +226,18 @@ class FluxFeasibilityDialog(QDialog):
                 self.enable_biomass_equation_modifications(False)
                 return
             bm_reac_id = self.bm_reac_id
+            if "adjusted_" + bm_reac_id in self.appdata.project.scen_values.reactions:
+                QMessageBox.information(self, "Adjusted biomass reaction already in scenario",
+                    "The scenario already contains the adjusted biomass reaction adjusted_" + bm_reac_id +
+                    ".\nDelete it from the scenario reactions before adjusting the composition of " + bm_reac_id + " again.")
+                return
             self.bm_reac: cobra.Reaction = self.appdata.project.cobra_py_model.reactions.get_by_id(self.bm_reac_id)
 
             if self.adjust_bm_coeff.isChecked():
                 for i in range(self.bm_constituents.rowCount()):
                     checkbox = self.bm_constituents.cellWidget(i, 0)
                     if checkbox is not None and checkbox.isChecked():
-                        bm_constituent = self.bm_constituents.item(i, 1).data(Qt.UserRole)
+                        bm_constituent = self.bm_constituents.item(i, 1).data(Qt.ItemDataRole.UserRole)
                         if bm_constituent not in self.bm_reac.metabolites:
                             QMessageBox.critical(self, "Invalid biomass constituent encountered",
                                 bm_constituent.id + " is not in the current biomass reaction, it appears to have been modified.\nReset the currently selected biomass reaction.")
@@ -252,27 +265,19 @@ class FluxFeasibilityDialog(QDialog):
         else:
             bm_reac_id = ""
 
-        # if the last scenario change comes from the previous computation undo it
-        if len(self.appdata.scenario_past) > 0 and self.modified_scenario is self.appdata.scenario_past[-1]:
-            print("Resetting scenario")
-            self.main_window.undo_scenario_edit()
-            self.modified_scenario = None
-        if self.bm_mod_reac_id in self.appdata.project.scen_values.reactions:
-            print("Removing scenario BM")
-            del self.appdata.project.scen_values.reactions[self.bm_mod_reac_id]
-            self.bm_mod_reac_id = ""
-            self.main_window.centralWidget().tabs.widget(ModelTabIndex.Scenario).recreate_scenario_items_needed = True
-
-        self.main_window.setCursor(Qt.BusyCursor)
+        QApplication.setOverrideCursor(Qt.BusyCursor)
+        QApplication.processEvents()
         try:
             self.appdata.project.solution, reactions_in_objective, bm_mod, gam_mets_sign, gam_adjust = make_scenario_feasible(
                 self.appdata.project.cobra_py_model, self.appdata.project.scen_values, use_QP=self.method_qp.isChecked(),
                 flux_weight_scale=flux_weight_scale, abs_flux_weights=abs_flux_weights, weights_key=weights_key,
                 bm_reac_id=bm_reac_id, variable_constituents=variable_constituents, max_coeff_change=max_coeff_change/100,
                 bm_change_in_gram=self.bm_gram.isChecked(), gam_mets_param=gam_mets_param)
-            self.main_window.process_fba_solution(update=False)
             if self.appdata.project.solution.status == 'optimal':
+                self.main_window.process_fba_solution(update=False)
                 bm_is_modified = len(bm_mod) > 0 or gam_adjust != 0
+                add_bm_mod = bm_is_modified and self.bm_mod_scenario.isChecked()
+                scenario_changes = {} # reaction ID: new scenario value
                 if len(reactions_in_objective) > 0:
                     self.main_window.centralWidget().console._append_plain_text(
                         "\nThe fluxes of the following reactions were changed to make the scenario feasible:\n", before_prompt=True)
@@ -282,51 +287,64 @@ class FluxFeasibilityDialog(QDialog):
                         if abs(given_value - computed_value) > self.appdata.project.cobra_py_model.tolerance:
                             self.main_window.centralWidget().console._append_plain_text(r+": "+self.appdata.format_flux_value(given_value)
                                 +" --> "+self.appdata.format_flux_value(computed_value)+"\n", before_prompt=True)
-                    scenario_fluxes = [self.appdata.project.comp_values[r] for r in reactions_in_objective]
-                    if  bm_is_modified and self.bm_mod_scenario.isChecked():
-                        fixed_growth_rate = self.appdata.project.scen_values[bm_reac_id][0]
-                        self.appdata.scen_values_set_multiple(reactions_in_objective+[bm_reac_id], scenario_fluxes+[(0, 0)])
-                    else:
-                        self.appdata.scen_values_set_multiple(reactions_in_objective, scenario_fluxes)
-                    self.modified_scenario = self.appdata.scenario_past[-1]
+                        scenario_changes[r] = self.appdata.project.comp_values[r]
                 if bm_is_modified:
                     bm_reac_mod = self.bm_reac.copy()
                     if len(bm_mod) > 0:
                         self.bm_constituents.setSortingEnabled(False)
                         for i in range(self.bm_constituents.rowCount()):
-                            met = self.bm_constituents.item(i, 1).data(Qt.UserRole)
+                            met = self.bm_constituents.item(i, 1).data(Qt.ItemDataRole.UserRole)
                             if met in bm_mod:
                                 mod = bm_mod[met]
                                 item = QTableWidgetItem()
-                                item.setData(Qt.DisplayRole, mod)
+                                item.setData(Qt.ItemDataRole.DisplayRole, mod)
                                 self.bm_constituents.setItem(i, 4, item)
                                 ref = self.bm_reac.metabolites[met]
                                 if met in gam_mets:
                                     ref -= copysign(gam_base, ref)
                                 item = QTableWidgetItem()
-                                item.setData(Qt.DisplayRole, 100 * mod/ref)
+                                item.setData(Qt.ItemDataRole.DisplayRole, 100 * mod/ref)
                                 self.bm_constituents.setItem(i, 5, item)
                         self.bm_constituents.setSortingEnabled(True)
                         bm_reac_mod.add_metabolites(bm_mod)
                     bm_reac_mod.add_metabolites({met: sign*gam_adjust for met, sign in zip(gam_mets, gam_mets_sign)})
                     self.main_window.centralWidget().console._append_plain_text("\nModified biomass reaction:\n"
                             +bm_reac_mod.build_reaction_string(), before_prompt=True)
-                    if self.bm_mod_scenario.isChecked():
-                        self.bm_mod_reac_id = "adjusted_" + bm_reac_id
+                if add_bm_mod:
+                    # the adjusted biomass reaction replaces the original one which is switched off;
+                    # it gets the bounds of the original reaction and the fixed growth rate as scenario value
+                    fixed_growth_rate = self.appdata.project.scen_values[bm_reac_id][0]
+                    self.bm_mod_reac_id = "adjusted_" + bm_reac_id
+                    scenario_changes[bm_reac_id] = (0, 0)
+                    scenario_changes[self.bm_mod_reac_id] = (fixed_growth_rate, fixed_growth_rate)
+                if len(scenario_changes) > 0:
+                    # all scenario changes of this computation are recorded as one step so that they can be undone together
+                    self.appdata.scen_values_set_multiple(list(scenario_changes.keys()), list(scenario_changes.values()))
+                    if add_bm_mod:
                         self.appdata.project.scen_values.reactions[self.bm_mod_reac_id] = \
-                            [{met.id: coeff for met, coeff in bm_reac_mod.metabolites.items()}, fixed_growth_rate, fixed_growth_rate]
+                            [{met.id: coeff for met, coeff in bm_reac_mod.metabolites.items()},
+                             self.bm_reac.lower_bound, self.bm_reac.upper_bound]
+                        self.appdata.project.scen_values.set_hash_value()
                         self.main_window.centralWidget().tabs.widget(ModelTabIndex.Scenario).recreate_scenario_items_needed = True
+                    self.modified_scenario = self.appdata.scenario_history[self.appdata.current_scenario_index]
                 if self.bm_group.isChecked() and self.adjust_gam.isChecked():
                     self.gam_adjustment.setText("Calculated GAM adjustment: "+coefficient_format.format(gam_adjust))
             else:
                 QMessageBox.critical(self, "Solver could not find an optimal solution",
-                            "No optimal solution was found, solver returned status '"+self.appdata.project.solution.status+"'.")
+                            "Solver status is '"+self.appdata.project.solution.status+"'.\nTry relaxing model tolerance or choose a different solver.")
             self.main_window.centralWidget().update()
         except QPnotSupportedException:
             QMessageBox.critical(self, "Solver with support for quadratic objectives required",
                 "Choose an appropriate solver, e.g. cplex, gurobi, cbc-coinor (see Configure COBRApy in the Config menu).")
+        except Exception:
+            exstr = get_last_exception_string()
+            # Check for substrings of Gurobi and CPLEX community edition errors
+            if has_community_error_substring(exstr):
+                except_likely_community_model_error()
+            else:
+                raise
         finally:
-            self.main_window.setCursor(Qt.ArrowCursor)
+            QApplication.restoreOverrideCursor()
 
     def update_bm_constituents_table(self):
         bm_reac: cobra.Reaction = self.appdata.project.cobra_py_model.reactions.get_by_id(self.bm_reac_id)
@@ -351,11 +369,11 @@ class FluxFeasibilityDialog(QDialog):
                 checkbox.setToolTip("cannot be adjusted because it has no formula")
             item = QTableWidgetItem(met.id)
             item.setToolTip(met.name)
-            item.setData(Qt.UserRole, met)
+            item.setData(Qt.ItemDataRole.UserRole, met)
             self.bm_constituents.setItem(i, 1, item)
             self.bm_constituents.setItem(i, 2, QTableWidgetItem(met.formula))
             item = QTableWidgetItem()
-            item.setData(Qt.DisplayRole, coeff)
+            item.setData(Qt.ItemDataRole.DisplayRole, coeff)
             self.bm_constituents.setItem(i, 3, item)
             # clear possible previous results
             self.bm_constituents.setItem(i, 4, None)
@@ -363,11 +381,28 @@ class FluxFeasibilityDialog(QDialog):
         self.bm_constituents.resizeColumnToContents(0)
         self.bm_constituents.setSortingEnabled(True)
 
+    def last_scenario_change_from_previous_computation(self) -> bool:
+        # then compute() undoes this change before the next computation
+        return self.appdata.current_scenario_index >= 1 and \
+            self.modified_scenario is self.appdata.scenario_history[self.appdata.current_scenario_index]
+
     def growth_rate_fixed(self) -> bool:
         if self.bm_reac_id in self.appdata.project.cobra_py_model.reactions:
-            scen_val = self.appdata.project.scen_values.get(self.bm_reac_id, None)
+            if self.last_scenario_change_from_previous_computation():
+                # check the scenario on which the next computation will be based
+                scen_values = self.appdata.scenario_history[self.appdata.current_scenario_index - 1]
+            else:
+                scen_values = self.appdata.project.scen_values
+            scen_val = scen_values.get(self.bm_reac_id, None)
             if scen_val is not None and scen_val[0] == scen_val[1]:
-                return True
+                if scen_val[0] != 0:
+                    return True
+                text = "The growth rate of " + self.bm_reac_id + " is fixed to 0, adjustments to its composition require a non-zero growth rate."
+                if "adjusted_" + self.bm_reac_id in scen_values.reactions:
+                    text += "\nThe scenario contains the adjusted biomass reaction adjusted_" + self.bm_reac_id + \
+                            ", delete it from the scenario reactions and set the growth rate of " + self.bm_reac_id + \
+                            " again to adjust the biomass composition anew."
+                QMessageBox.information(self, "Growth rate fixed to 0", text)
             else:
                 QMessageBox.information(self, "Growth rate not fixed in current scenario",
                     "Adjustments to biomass composition are only possible if the growth rate is fixed.")
@@ -381,7 +416,7 @@ class FluxFeasibilityDialog(QDialog):
         verified = False
         if correct:
             with QSignalBlocker(self.bm_reac_id_select):
-                self.bm_group.setFocus(True) # remove focus from self.bm_reac_id_select to suppress further signals
+                self.bm_group.setFocus() # remove focus from self.bm_reac_id_select to suppress further signals
             self.bm_reac_id = self.bm_reac_id_select.text().strip()
             if self.growth_rate_fixed():
                 verified = True
@@ -425,7 +460,7 @@ class FluxFeasibilityDialog(QDialog):
         self.adjust_gam.setEnabled(enable)
 
     def enable_gam_mets_parts(self):
-        for widget in self.adjust_gam.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+        for widget in self.adjust_gam.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
             widget.setEnabled(True)
 
     @Slot(bool)
@@ -450,14 +485,14 @@ class FluxFeasibilityDialog(QDialog):
                     if item is None:
                         row.append("")
                     else:
-                        row.append(str(item.data(Qt.DisplayRole)))
+                        row.append(str(item.data(Qt.ItemDataRole.DisplayRole)))
                 c += 1
             table.append('\t'.join(row))
             r += 1
         clipboard = QGuiApplication.clipboard()
         clipboard.setText('\r'.join(table))
 
-    def get_gam_removal_parameters(self, bm_reac: cobra.Reaction()):
+    def get_gam_removal_parameters(self, bm_reac: cobra.Reaction):
         valid, gam_mets = self.validate_gam_mets([met.id for met in bm_reac.metabolites])
         if valid:
             valid, gam_base = self.validate_gam_remove(gam_mets)
@@ -532,9 +567,11 @@ class FluxFeasibilityDialog(QDialog):
             val = self.appdata.project.comp_values.get(reaction.id, None)
             if val:
                 values[reaction.id] = val
-        val = self.appdata.project.comp_values.get(self.bm_reac_id, None)
-        if val:
-            values[self.bm_reac_id] = val
+        for reac_id in non_boundary_reactions + [self.bm_reac_id]:
+            # the bounds of the adjusted biomass reaction do not fix its flux, use its scenario value if there is no computed value
+            val = self.appdata.project.comp_values.get(reac_id, self.appdata.project.scen_values.get(reac_id, None))
+            if val:
+                values[reac_id] = val
         if len(values) > 0:
             print_to_console("All boundary fluxes" + biomass_text + ":")
             element_exchange_balance(self.appdata.project.cobra_py_model, values,
@@ -544,7 +581,7 @@ class MultiCompleter(QCompleter):
     def __init__(self, parent=None):
         QCompleter.__init__(self, parent)
         self.setModel(QStringListModel())
-        self.setCaseSensitivity(Qt.CaseInsensitive)
+        self.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
 
     def pathFromIndex(self, index): # overrides Qcompleter method
         path = QCompleter.pathFromIndex(self, index)

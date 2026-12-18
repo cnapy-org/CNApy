@@ -61,13 +61,13 @@ Everyone is welcome to contribute to CNApy's development. [See our contribution 
 3. Create a conda environment with all dependencies
 
     ```sh
-    conda create -n cnapy-1.2.11 -c conda-forge -c cnapy cnapy=1.2.11
+    conda create -n cnapy-2.0.0 -c conda-forge -c cnapy cnapy=2.0.0
     ```
 
 4. Activate the cnapy conda environment
 
     ```sh
-    conda activate cnapy-1.2.11
+    conda activate cnapy-2.0.0
     ```
 
 5. Run CNApy within you activated conda environment
