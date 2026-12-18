@@ -35,7 +35,7 @@ if defined BRANCH (
     )
     set "INSTALL_LABEL=%BRANCH:/=-%"
 ) else (
-    set "INSTALL_LABEL=1.2.8"
+    set "INSTALL_LABEL=2.0.0"
 )
 
 :: Set the PowerShell script file name
@@ -127,7 +127,7 @@ echo         Remove-Item -Path $StartMenuDir -Recurse -Force -ErrorAction Silent
 echo     } >> "%psFile%"
 echo } catch {} >> "%psFile%"
 echo. >> "%psFile%"
-echo Invoke-WithRetry -Description "Creating the cnapy environment" -Action { ^& $MambaBat create -y -p "$EnvDir" python=3.10 pip openjdk -c conda-forge } >> "%psFile%"
+echo Invoke-WithRetry -Description "Creating the cnapy environment" -Action { ^& $MambaBat create -y -p "$EnvDir" python=3.10 pip openjdk scip glpk -c conda-forge } >> "%psFile%"
 echo if (-not (Test-Path "$PythonExe")) { >> "%psFile%"
 echo     Write-Output "ERROR: environment creation did not produce a Python interpreter at $PythonExe." >> "%psFile%"
 echo     Write-Output "This is usually caused by a network problem while downloading packages from conda-forge." >> "%psFile%"

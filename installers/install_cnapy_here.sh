@@ -27,7 +27,7 @@ if [ -n "${BRANCH}" ]; then
   # sanitize for use as a folder name (branch names may contain "/")
   INSTALL_LABEL="$(echo "${BRANCH}" | tr '/' '-')"
 else
-  INSTALL_LABEL="1.2.8"
+  INSTALL_LABEL="2.0.0"
 fi
 
 # Folders
@@ -97,7 +97,7 @@ chmod +x "${BIN_FOLDER}/micromamba"
 ENV_DIR="${BIN_FOLDER}/cnapy-environment"
 ENV_PYTHON="${ENV_DIR}/bin/python"
 
-"${BIN_FOLDER}/micromamba" create -y -p "${ENV_DIR}" python=3.10 pip openjdk -r "${BIN_FOLDER}" -c conda-forge
+"${BIN_FOLDER}/micromamba" create -y -p "${ENV_DIR}" python=3.10 pip openjdk scip glpk -r "${BIN_FOLDER}" -c conda-forge
 
 if [ ! -x "${ENV_PYTHON}" ]; then
   echo "ERROR: environment creation did not produce a Python interpreter at ${ENV_PYTHON}." >&2

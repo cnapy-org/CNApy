@@ -52,7 +52,7 @@ class AppData(QObject):
         QObject.__init__(self)
         self.scenario_history: list = []
         self.current_scenario_index: int = -1
-        self.version = "cnapy-1.2.8"
+        self.version = "cnapy-2.0.0"
         self.format_version = 2
         self.unsaved = False
         self.project = ProjectData()
